@@ -207,12 +207,21 @@ else
 fi
 
 source "$SCRIPT_DIR/python_select.sh"
-VENV_PYTHON="$(find_venv_python || true)"
-if [[ -z "$VENV_PYTHON" ]] && command -v brew &> /dev/null; then
-    _PREFERRED_PYTHON="${PYTHON_VERSIONS%% *}"
-    echo -e "${BLUE}Installing:${NC} python@$_PREFERRED_PYTHON (Homebrew) for the Python tools"
-    brew install "python@$_PREFERRED_PYTHON"
+_PREFERRED_PYTHON="${PYTHON_VERSIONS%% *}"
+if command -v uv &> /dev/null; then
+    VENV_PYTHON="$(find_uv_python || true)"
+    if [[ -z "$VENV_PYTHON" ]]; then
+        echo -e "${BLUE}Installing:${NC} Python $_PREFERRED_PYTHON (standalone via uv) for the Python tools"
+        uv python install "$_PREFERRED_PYTHON"
+        VENV_PYTHON="$(find_uv_python || true)"
+    fi
+else
     VENV_PYTHON="$(find_venv_python || true)"
+    if [[ -z "$VENV_PYTHON" ]] && command -v brew &> /dev/null; then
+        echo -e "${BLUE}Installing:${NC} python@$_PREFERRED_PYTHON (Homebrew) for the Python tools"
+        brew install "python@$_PREFERRED_PYTHON"
+        VENV_PYTHON="$(find_venv_python || true)"
+    fi
 fi
 
 if [[ -n "$VENV_PYTHON" ]]; then

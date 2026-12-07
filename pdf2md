@@ -195,14 +195,15 @@ if [[ -f "/tmp/pdf2md-ocr-used" ]]; then
 fi
 
 # Load API keys if not already set in environment
-if [[ -z "$ANTHROPIC_API_KEY" ]] && [[ -z "$OPENAI_API_KEY" ]] && [[ -z "$OPENROUTER_API_KEY" ]]; then
-    if [[ -f "$HOME/.config/md2pdf/env" ]]; then
-        source "$HOME/.config/md2pdf/env"
-    elif [[ -f "$HOME/.config/pdf2md/env" ]]; then
-        source "$HOME/.config/pdf2md/env"
-    elif [[ -f "$HOME/.zshenv" ]]; then
-        eval "$(grep -E 'ANTHROPIC_API_KEY|OPENAI_API_KEY|OPENROUTER_API_KEY' "$HOME/.zshenv" 2>/dev/null)" 2>/dev/null || true
+for _env_file in "$HOME/.config/md2pdf/.env" "$HOME/.config/md2pdf/env" "$HOME/.config/pdf2md/env"; do
+    if [[ -z "$ANTHROPIC_API_KEY" ]] && [[ -z "$OPENAI_API_KEY" ]] && [[ -z "$OPENROUTER_API_KEY" ]] && [[ -s "$_env_file" ]]; then
+        set -a
+        source "$_env_file"
+        set +a
     fi
+done
+if [[ -z "$ANTHROPIC_API_KEY" ]] && [[ -z "$OPENAI_API_KEY" ]] && [[ -z "$OPENROUTER_API_KEY" ]] && [[ -f "$HOME/.zshenv" ]]; then
+    eval "$(grep -E 'ANTHROPIC_API_KEY|OPENAI_API_KEY|OPENROUTER_API_KEY' "$HOME/.zshenv" 2>/dev/null)" 2>/dev/null || true
 fi
 
 # LLM cleanup of extracted markdown

@@ -22,12 +22,32 @@ class FindVenvPythonTest(unittest.TestCase):
         exe.chmod(0o755)
         return str(exe)
 
-    def _find(self, versions=None):
+    def _add_uv_stub(self, mapping):
+        cases = "\n".join(
+            f'    "{ver}") echo "{path}"; exit 0 ;;'
+            for ver, path in mapping.items()
+        )
+        uv = self.bin_dir / "uv"
+        uv.write_text(
+            "#!/bin/sh\n"
+            '# Expect: uv python find --managed-python --no-project --system <ver>\n'
+            'if [ "$1" = "python" ] && [ "$2" = "find" ] '
+            '&& [ "$3" = "--managed-python" ] && [ "$4" = "--no-project" ] '
+            '&& [ "$5" = "--system" ]; then\n'
+            '  case "$6" in\n'
+            f"{cases}\n"
+            "  esac\n"
+            "fi\n"
+            "exit 1\n"
+        )
+        uv.chmod(0o755)
+
+    def _find(self, versions=None, func="find_venv_python"):
         env = {"PATH": str(self.bin_dir)}
         if versions is not None:
             env["MD2PDF_PYTHON_VERSIONS"] = versions
         result = subprocess.run(
-            ["/bin/bash", "-c", f'source "{SELECTOR}"; find_venv_python'],
+            ["/bin/bash", "-c", f'source "{SELECTOR}"; {func}'],
             env=env, capture_output=True, text=True,
         )
         return result.returncode, result.stdout.strip()
@@ -52,6 +72,21 @@ class FindVenvPythonTest(unittest.TestCase):
         self._add_interpreter("python3.13")
         expected = self._add_interpreter("python3.12")
         self.assertEqual(self._find(versions="3.12 3.13"), (0, expected))
+
+    def test_prefers_uv_managed_python_over_path_python(self):
+        self._add_interpreter("python3.13")
+        uv_py = "/fake/uv/cpython-3.12-macos-aarch64-none/bin/python3.12"
+        self._add_uv_stub({"3.12": uv_py})
+        self.assertEqual(self._find(), (0, uv_py))
+
+    def test_falls_back_to_path_when_uv_has_no_managed_python(self):
+        expected = self._add_interpreter("python3.13")
+        self._add_uv_stub({})
+        self.assertEqual(self._find(), (0, expected))
+
+    def test_find_uv_python_fails_when_uv_absent(self):
+        self._add_interpreter("python3.13")
+        self.assertEqual(self._find(func="find_uv_python"), (1, ""))
 
 
 if __name__ == "__main__":
