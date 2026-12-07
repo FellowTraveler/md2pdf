@@ -111,13 +111,26 @@ _HF_TOKEN=""
 _EL_KEY=""
 _VOICE_ID=""
 
+source "$SCRIPT_DIR/keychain.sh"
+
 mkdir -p "$HOME/.config/md2pdf"
 touch "$HOME/.config/md2pdf/.env"
 
-save_key() {  # save_key KEY value
+is_secret_key() {
+    case "$1" in
+        *_API_KEY|*_TOKEN) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
+save_key() {  # save_key KEY value — stores API keys/tokens in Keychain, prefs in .env
     sed -i '' "/^${1}=/d" "$HOME/.config/md2pdf/.env" 2>/dev/null || true
-    echo "${1}=${2}" >> "$HOME/.config/md2pdf/.env"
-    echo -e "${GREEN}Saved:${NC} ${1} -> ~/.config/md2pdf/.env"
+    if is_secret_key "$1" && keychain_set "$1" "$2"; then
+        echo -e "${GREEN}Saved:${NC} ${1} -> macOS Keychain (md2pdf:${1})"
+    else
+        echo "${1}=${2}" >> "$HOME/.config/md2pdf/.env"
+        echo -e "${GREEN}Saved:${NC} ${1} -> ~/.config/md2pdf/.env"
+    fi
 }
 
 if [ -t 0 ]; then
@@ -167,7 +180,7 @@ if [ -t 0 ]; then
         echo ""
     fi
 
-    _EL_KEY_ACTIVE="${_EL_KEY:-$(grep '^ELEVENLABS_API_KEY=' "$HOME/.config/md2pdf/.env" 2>/dev/null | cut -d= -f2-)}"
+    _EL_KEY_ACTIVE="${_EL_KEY:-$(keychain_get ELEVENLABS_API_KEY || grep '^ELEVENLABS_API_KEY=' "$HOME/.config/md2pdf/.env" 2>/dev/null | cut -d= -f2-)}"
     if [[ "$_need_voice" == "true" && -n "$_EL_KEY_ACTIVE" ]]; then
         echo -e "${BOLD}Audio Narration Voice${NC}"
         echo "  1) David (default)  2) Rachel  3) Adam  4) Antoni  5) Josh  6) Bella  7) Custom"
@@ -241,7 +254,9 @@ if [[ -n "$VENV_PYTHON" ]]; then
     "$HOME/.md2pdf-venv/bin/pip" install --quiet --upgrade $_PKGS
     echo ""
 
-    # llm_helper — always installed; gracefully returns None when no key is set
+    # Helpers — always installed; gracefully return None when no key is set
+    cp "$SCRIPT_DIR/keychain.sh" "$HOME/.config/md2pdf/keychain.sh"
+    cp "$SCRIPT_DIR/secrets_helper.py" "$HOME/.config/md2pdf/secrets_helper.py"
     cp "$SCRIPT_DIR/llm_helper.py" "$HOME/.config/md2pdf/llm_helper.py"
 
 else

@@ -194,7 +194,17 @@ if [[ -f "/tmp/pdf2md-ocr-used" ]]; then
     rm -f "/tmp/pdf2md-ocr-used"
 fi
 
-# Load API keys if not already set in environment
+# Load API keys if not already set in environment (Keychain first, then .env / legacy files)
+if [[ -f "$HOME/.config/md2pdf/keychain.sh" ]]; then
+    source "$HOME/.config/md2pdf/keychain.sh"
+    for _key_name in ANTHROPIC_API_KEY OPENAI_API_KEY OPENROUTER_API_KEY; do
+        if [[ -z "${!_key_name}" ]]; then
+            _key_val="$(keychain_get "$_key_name" || true)"
+            [[ -n "$_key_val" ]] && export "$_key_name=$_key_val"
+        fi
+    done
+    unset _key_name _key_val
+fi
 for _env_file in "$HOME/.config/md2pdf/.env" "$HOME/.config/md2pdf/env" "$HOME/.config/pdf2md/env"; do
     if [[ -z "$ANTHROPIC_API_KEY" ]] && [[ -z "$OPENAI_API_KEY" ]] && [[ -z "$OPENROUTER_API_KEY" ]] && [[ -s "$_env_file" ]]; then
         set -a

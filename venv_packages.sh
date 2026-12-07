@@ -5,7 +5,11 @@
 # this run or saved by an earlier install. Gating on "typed this run" dropped
 # pyannote/elevenlabs for anyone who pressed Enter to keep their saved keys.
 
-has_saved_key() {  # has_saved_key NAME ENV_FILE — true if NAME has a non-empty value
+_VENV_PKGS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+source "$_VENV_PKGS_DIR/keychain.sh"
+
+has_saved_key() {  # has_saved_key NAME ENV_FILE — true if NAME is in Keychain or non-empty in ENV_FILE
+    keychain_has "$1" && return 0
     grep -q "^${1}=." "$2" 2>/dev/null
 }
 
@@ -16,7 +20,9 @@ venv_packages() {  # venv_packages ENV_FILE — prints the package list
     local packages="pymupdf4llm pytesseract Pillow faster-whisper av<19"
     if [[ "$_need_llm" == "true" ]]; then
         has_saved_key ANTHROPIC_API_KEY "$env_file" && packages="$packages anthropic"
-        has_saved_key OPENAI_API_KEY "$env_file" && packages="$packages openai"
+        if has_saved_key OPENAI_API_KEY "$env_file" || has_saved_key OPENROUTER_API_KEY "$env_file"; then
+            packages="$packages openai"
+        fi
     fi
     if [[ "$_need_huggingface" == "true" ]] && has_saved_key HUGGINGFACE_TOKEN "$env_file"; then
         packages="$packages pyannote.audio"

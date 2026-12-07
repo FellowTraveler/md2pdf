@@ -34,7 +34,19 @@ def error_dialog(title, message):
     subprocess.run(["osascript", "-e", ERROR_DIALOG_SCRIPT, message, title], check=False)
 
 
+SECRET_KEYS = ("HUGGINGFACE_TOKEN", "ELEVENLABS_API_KEY")
+
+
 def load_env():
+    config_dir = str(Path.home() / ".config" / "md2pdf")
+    if config_dir not in sys.path:
+        sys.path.insert(0, config_dir)
+    try:
+        from secrets_helper import load_secrets
+        load_secrets(SECRET_KEYS)
+        return
+    except ImportError:
+        pass
     env_path = Path.home() / ".config" / "md2pdf" / ".env"
     if not env_path.exists():
         return
