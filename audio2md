@@ -24,6 +24,14 @@ ERROR_DIALOG_SCRIPT = (
     "on run argv\ndisplay dialog (item 1 of argv) with title (item 2 of argv) "
     'buttons {"OK"} default button "OK" with icon stop\nend run'
 )
+CLOUD_CONSENT_DIALOG_SCRIPT = (
+    "on run argv\n"
+    'set r to display dialog (item 1 of argv) with title (item 2 of argv) '
+    'buttons {"Keep Local", "Upload to ElevenLabs"} default button "Keep Local" '
+    'cancel button "Keep Local" with icon caution\n'
+    "return button returned of r\n"
+    "end run"
+)
 
 
 def notify(title, message):
@@ -32,6 +40,26 @@ def notify(title, message):
 
 def error_dialog(title, message):
     subprocess.run(["osascript", "-e", ERROR_DIALOG_SCRIPT, message, title], check=False)
+
+
+def confirm_cloud_upload(filename, n_speakers=None):
+    """Ask the user before uploading audio to ElevenLabs. Defaults to local on cancel/error."""
+    if n_speakers is not None:
+        message = (
+            f'Detected {n_speakers} speakers in "{filename}".\n\n'
+            "Upload this audio to ElevenLabs cloud for multi-speaker transcription, "
+            "or keep it 100% local on this Mac?"
+        )
+    else:
+        message = (
+            f'Upload "{filename}" to ElevenLabs cloud for transcription, '
+            "or keep it 100% local on this Mac?"
+        )
+    result = subprocess.run(
+        ["osascript", "-e", CLOUD_CONSENT_DIALOG_SCRIPT, message, "Transcribe Audio to MD"],
+        capture_output=True, text=True, check=False,
+    )
+    return result.returncode == 0 and result.stdout.strip() == "Upload to ElevenLabs"
 
 
 SECRET_KEYS = ("HUGGINGFACE_TOKEN", "ELEVENLABS_API_KEY")
@@ -176,6 +204,8 @@ def _run_pyannote(path, hf_token):
         "pyannote/speaker-diarization-3.1",
         token=hf_token,
     )
+    if torch.backends.mps.is_available():
+        pipeline.to(torch.device("mps"))
     # Preload audio: pyannote's own decoder returns short chunks for compressed
     # formats like .m4a ("resulted in 477888 samples instead of ... 480000").
     samples = decode_audio(str(path), sampling_rate=PYANNOTE_SAMPLE_RATE)
@@ -274,15 +304,15 @@ def process_file(path):
 
             if n_speakers <= 1:
                 md = build_markdown_raw(p, whisper_segs, duration, model_size)
-            elif el_key:
+            elif el_key and confirm_cloud_upload(p.name, n_speakers=n_speakers):
                 segs, dur = transcribe_elevenlabs(transcribe_path)
                 md = build_markdown_diarized(p, segs, dur, "ElevenLabs (scribe_v1)")
             else:
                 segs, dur = _merge_whisper_diarization(transcribe_path, model_size, diarization)
                 md = build_markdown_diarized(p, segs, dur, f"Whisper ({model_size}) + speaker diarization")
 
-        elif el_key:
-            # No local speaker check available — let ElevenLabs decide
+        elif el_key and confirm_cloud_upload(p.name):
+            # No local speaker check available — user approved ElevenLabs cloud upload
             segs, dur = transcribe_elevenlabs(transcribe_path)
             md = build_markdown_diarized(p, segs, dur, "ElevenLabs (scribe_v1)")
 

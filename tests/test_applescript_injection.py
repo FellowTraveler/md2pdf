@@ -48,6 +48,13 @@ class AppleScriptArgvTest(unittest.TestCase):
             audio2md.error_dialog("Transcribe to MD", f"{PAYLOAD} is not supported")
         self.assert_payload_only_in_argv(run)
 
+    def test_audio2md_confirm_cloud_upload(self):
+        with mock.patch.object(audio2md.subprocess, "run") as run:
+            run.return_value = mock.Mock(returncode=0, stdout="Keep Local\n")
+            approved = audio2md.confirm_cloud_upload(f"{PAYLOAD}.m4a", n_speakers=2)
+        self.assert_payload_only_in_argv(run)
+        self.assertFalse(approved)
+
     def test_md2audio_error_dialog(self):
         with mock.patch.object(md2audio.subprocess, "run") as run:
             md2audio.error_dialog(f"No voices found for '{PAYLOAD}'.")
