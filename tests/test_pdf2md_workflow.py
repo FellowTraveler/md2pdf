@@ -30,7 +30,7 @@ class ConvertPdfToMdWorkflowTests(unittest.TestCase):
         script = (REPO_ROOT / "pdf2md").read_text(encoding="utf-8")
         self.assertNotIn('mv "$CLEANUP_TMP" "$OUTPUT_FILE"', script)
         self.assertNotIn('ls -lh "$OUTPUT_FILE"', script)
-        self.assertIn("atomic_write_text(output_file, cleaned)", script)
+        self.assertIn("atomic_write_text(output_file,", script)
 
     def test_page_count_handles_apostrophe_in_filename(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -10,7 +10,68 @@ from pathlib import Path
 
 PAGE_MARKER_RE = re.compile(r"(<!-- page-\d+ -->)")
 PAGE_NUM_RE = re.compile(r"<!-- page-(\d+) -->")
+PICTURE_COMMENT_RE = re.compile(r"<!-- (?:Start|End) of picture text -->\n?")
+BR_TAG_RE = re.compile(r"<br\s*/?>", re.IGNORECASE)
 WORD_RE = re.compile(r"[a-z0-9]+")
+DEFAULT_CLEANUP_CHUNK_CHARS = 4000
+MIN_CLEANUP_WORD_RATIO = 0.70
+
+
+def strip_picture_text_markup(text):
+    """Turn pymupdf4llm's picture-text HTML comments and <br> tags into plain text."""
+    cleaned = PICTURE_COMMENT_RE.sub("", text)
+    cleaned = BR_TAG_RE.sub("\n", cleaned)
+    return re.sub(r"\n{3,}", "\n\n", cleaned)
+
+
+def _split_long_text(text, max_chars):
+    """Split text at blank-line boundaries so each piece stays near max_chars."""
+    if len(text) <= max_chars:
+        return [text]
+    paragraphs = re.split(r"\n{2,}", text)
+    chunks, current = [], []
+    current_len = 0
+    for para in paragraphs:
+        added = len(para) + (2 if current else 0)
+        if current and current_len + added > max_chars:
+            chunks.append("\n\n".join(current))
+            current = [para]
+            current_len = len(para)
+        else:
+            current.append(para)
+            current_len += added
+    if current:
+        chunks.append("\n\n".join(current))
+    return chunks
+
+
+def split_cleanup_chunks(raw_md, max_chars=DEFAULT_CLEANUP_CHUNK_CHARS):
+    """Split page-marked markdown into (page_marker, body) chunks sized for reliable LLM cleanup."""
+    segments = PAGE_MARKER_RE.split(raw_md)
+    chunks = []
+    pending_marker = ""
+    for seg in segments:
+        if PAGE_NUM_RE.fullmatch(seg):
+            pending_marker = seg
+            continue
+        body = strip_picture_text_markup(seg).strip()
+        if not body:
+            continue
+        for idx, piece in enumerate(_split_long_text(body, max_chars)):
+            chunks.append((pending_marker if idx == 0 else "", piece))
+        pending_marker = ""
+    return chunks
+
+
+def accept_cleaned_chunk(raw_chunk, cleaned_chunk, min_word_ratio=MIN_CLEANUP_WORD_RATIO):
+    """Return cleaned_chunk unless it is empty or dropped too many words from raw_chunk."""
+    if not cleaned_chunk or not cleaned_chunk.strip():
+        return raw_chunk
+    raw_words = len(WORD_RE.findall(raw_chunk))
+    cleaned_words = len(WORD_RE.findall(cleaned_chunk))
+    if raw_words >= 20 and cleaned_words < raw_words * min_word_ratio:
+        return raw_chunk
+    return cleaned_chunk.strip()
 
 
 def atomic_write_text(path, content):

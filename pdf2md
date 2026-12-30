@@ -96,14 +96,17 @@ import pymupdf
 input_file = sys.argv[1]
 output_file = sys.argv[2]
 
-md = pymupdf4llm.to_markdown(input_file, ignore_graphics=True)
+page_chunks = pymupdf4llm.to_markdown(input_file, ignore_graphics=True, page_chunks=True)
+if isinstance(page_chunks, list):
+    page_texts = [c.get("text", "") for c in page_chunks]
+else:
+    page_texts = page_chunks.split("\n-----\n")
 
 # If text extraction found content, inject page markers and write
-if md.strip():
-    # pymupdf4llm uses \n-----\n between pages; inject <!-- page-N --> markers
-    sep = "\n-----\n"
-    parts = md.split(sep)
-    marked = sep.join(f"<!-- page-{i+1} -->\n{p}" for i, p in enumerate(parts))
+if any(t.strip() for t in page_texts):
+    marked = "\n-----\n".join(
+        f"<!-- page-{i+1} -->\n{t}" for i, t in enumerate(page_texts)
+    )
 
     # pymupdf4llm misclassifies some text regions as "picture" boxes and emits
     # placeholders for them. Recover the real text via direct PDF extraction.
@@ -245,7 +248,7 @@ import sys, os
 sys.path.insert(0, os.path.expanduser("~/.config/md2pdf"))
 try:
     from llm_helper import text_complete, get_provider
-    from pdf2md_helpers import atomic_write_text
+    from pdf2md_helpers import accept_cleaned_chunk, atomic_write_text, split_cleanup_chunks
 except ImportError:
     sys.exit(1)
 
@@ -258,57 +261,54 @@ ocr_used = sys.argv[2] if len(sys.argv) > 2 else ""
 with open(output_file, "r", encoding="utf-8") as f:
     raw_md = f.read()
 
-if not raw_md.strip():
+chunks = split_cleanup_chunks(raw_md)
+if not chunks:
     sys.exit(1)
 
-if ocr_used:
-    prompt = f"""You are a verbatim text reformatter. Reformat this raw OCR text into clean markdown.
+def build_prompt(chunk_text):
+    if ocr_used:
+        return f"""You are a verbatim text reformatter. Reformat this raw OCR text into clean markdown.
 
 CRITICAL RULES:
-1. Keep ALL text VERBATIM — do NOT summarize, condense, or omit anything
+1. Keep ALL text VERBATIM — do NOT summarize, condense, or omit any paragraph or sentence
 2. Every sentence, code snippet, command, and data value in the input MUST appear in the output
-3. Fix only OCR artifacts (garbled characters, broken words)
-4. Remove exact duplicate paragraphs from overlapping page captures
-5. Remove PDF artifacts: standalone page numbers (e.g. bare "1", "2" on their own line), headers/footers
-6. Restore markdown formatting (headers, bold, italic, bullets, tables, code blocks)
-7. Add language hints to code blocks where detectable (```bash, ```json, etc.)
-8. Remove UI chrome (Show more/less buttons, spinners, navigation elements)
-9. Preserve HTML comments of the form <!-- page-N --> exactly as-is — do not remove or alter them
-10. Remove `<!-- Start of picture text -->`, `<!-- End of picture text -->`, and `<br>` tags, turning that text into normal markdown
-11. Preserve markers of the form `**==> picture [W x H] intentionally omitted <==**` exactly as-is — do not remove or reformat them
-12. Output ONLY the cleaned markdown, no preamble or explanation
-
-You MUST NOT shorten, paraphrase, or summarize the text. The output should be approximately the same length as the input. If anything, ERR ON THE SIDE OF INCLUDING TOO MUCH rather than too little.
+3. Fix obvious OCR artifacts (garbled characters, broken words, stray bullet symbols like = or ~ or ©)
+4. Remove standalone page numbers (e.g. bare "1", "2" on their own line) and UI chrome (spinners, Show more/less)
+5. Restore markdown formatting (headers, bold, bullets, tables, code blocks with language hints)
+6. Output ONLY the cleaned markdown, no preamble or explanation
 
 ---
-{raw_md}"""
-else:
-    prompt = f"""You are a verbatim text reformatter. Clean up this markdown extracted from a PDF.
+{chunk_text}"""
+    return f"""You are a verbatim text reformatter. Clean up this markdown extracted from a PDF.
 
 CRITICAL RULES:
-1. Keep ALL text VERBATIM — do NOT summarize, condense, or omit anything
+1. Keep ALL text VERBATIM — do NOT summarize, condense, or omit any paragraph or sentence
 2. Every sentence, code snippet, command, and data value in the input MUST appear in the output
-3. Fix broken formatting from PDF extraction (mangled headers, lists, tables, code blocks)
-4. Remove PDF artifacts: standalone page numbers (e.g. bare "1", "2" on their own line), headers/footers, unnecessary line breaks
-5. Fix em-dash artifacts: replace ~~—~~ with — and ~~-~~ with - (these are PDF extraction glitches)
-6. Fix heading hierarchy: the PDF often flattens all headings to H1 (#). Restore proper levels (H1 for title, H2 for major sections, H3 for subsections, etc.) based on context
-7. Restore horizontal rules (---) where section dividers were lost or mangled
-8. Add language hints to code blocks where detectable (```bash, ```json, etc.)
-9. Restore proper markdown structure
-10. Remove `<!-- Start of picture text -->`, `<!-- End of picture text -->`, and `<br>` tags, turning OCR'd picture text into normal markdown
-11. Preserve HTML comments of the form <!-- page-N --> exactly as-is — do not remove or alter them
-12. Output ONLY the cleaned markdown, no preamble or explanation
-
-You MUST NOT shorten, paraphrase, or summarize the text. The output should be approximately the same length as the input. If anything, ERR ON THE SIDE OF INCLUDING TOO MUCH rather than too little.
+3. Fix broken formatting from PDF/OCR extraction (mangled headers, lists using = or ~ or ©, tables, code blocks, obvious OCR glitches)
+4. Remove standalone page numbers (e.g. bare "1", "2" on their own line), headers/footers, unnecessary line breaks
+5. Fix em-dash artifacts: replace ~~—~~ with — and ~~-~~ with -
+6. Restore proper markdown structure (headings, horizontal rules between separate topics, code block language hints)
+7. Output ONLY the cleaned markdown, no preamble or explanation
 
 ---
-{raw_md}"""
+{chunk_text}"""
 
-cleaned = text_complete(prompt, max_tokens=16384)
-if not cleaned or not cleaned.strip():
+cleaned_parts = []
+any_cleaned = False
+for marker, body in chunks:
+    result = text_complete(build_prompt(body), max_tokens=8192)
+    chosen = accept_cleaned_chunk(body, result)
+    if result and chosen == result.strip():
+        any_cleaned = True
+    if marker:
+        cleaned_parts.append(f"{marker}\n{chosen}")
+    else:
+        cleaned_parts.append(chosen)
+
+if not any_cleaned:
     sys.exit(1)
 # Replace atomically inside Python so we don't invoke /bin/mv on TCC-protected folders
-atomic_write_text(output_file, cleaned)
+atomic_write_text(output_file, "\n\n".join(cleaned_parts) + "\n")
 CLEANUP_PYEOF
     then
         echo -e "  ${GREEN}LLM cleanup complete${NC}"
@@ -471,13 +471,13 @@ STATS=$("$HOME/.md2pdf-venv/bin/python3" - "$OUTPUT_FILE" << 'STAT_PYEOF'
 import os, sys
 sys.path.insert(0, os.path.expanduser("~/.config/md2pdf"))
 from pathlib import Path
-from pdf2md_helpers import atomic_write_text, strip_page_markers
+from pdf2md_helpers import atomic_write_text, strip_page_markers, strip_picture_text_markup
 
 p = Path(sys.argv[1])
 if not p.is_file() or p.stat().st_size == 0:
     sys.exit(1)
 text = p.read_text(encoding="utf-8")
-cleaned = strip_page_markers(text)
+cleaned = strip_page_markers(strip_picture_text_markup(text))
 if cleaned != text:
     atomic_write_text(p, cleaned)
 size = p.stat().st_size

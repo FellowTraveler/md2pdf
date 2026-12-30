@@ -75,5 +75,35 @@ class DuplicateTextDetectionTests(unittest.TestCase):
         self.assertFalse(pdf2md_helpers.is_duplicate_text(candidate, existing))
 
 
+class CleanupChunkingTests(unittest.TestCase):
+    def test_strips_picture_text_comments_and_br_tags(self):
+        raw = "<!-- Start of picture text -->\nLine one.<br>Line two.<br/>Line three.\n<!-- End of picture text -->"
+        self.assertEqual(
+            pdf2md_helpers.strip_picture_text_markup(raw).strip(),
+            "Line one.\nLine two.\nLine three.",
+        )
+
+    def test_splits_by_page_and_caps_oversized_pages(self):
+        p1 = "Paragraph A " * 12 + "\n\n" + "Paragraph B " * 12
+        p2 = "Page two body."
+        raw = f"<!-- page-1 -->\n{p1}\n-----\n<!-- page-2 -->\n{p2}"
+        chunks = pdf2md_helpers.split_cleanup_chunks(raw, max_chars=200)
+        self.assertEqual(len(chunks), 3)
+        self.assertEqual(chunks[0][0], "<!-- page-1 -->")
+        self.assertEqual(chunks[1][0], "")
+        self.assertEqual(chunks[2][0], "<!-- page-2 -->")
+        self.assertIn("Paragraph A", chunks[0][1])
+        self.assertIn("Paragraph B", chunks[1][1])
+        self.assertIn("Page two body.", chunks[2][1])
+
+    def test_accept_cleaned_chunk_rejects_lossy_rewrite(self):
+        raw = " ".join(f"word{i}" for i in range(40))
+        too_short = " ".join(f"word{i}" for i in range(10))
+        good = "# Heading\n\n" + " ".join(f"word{i}" for i in range(38))
+        self.assertEqual(pdf2md_helpers.accept_cleaned_chunk(raw, too_short), raw)
+        self.assertEqual(pdf2md_helpers.accept_cleaned_chunk(raw, ""), raw)
+        self.assertEqual(pdf2md_helpers.accept_cleaned_chunk(raw, good), good)
+
+
 if __name__ == "__main__":
     unittest.main()
