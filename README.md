@@ -1,22 +1,52 @@
-# md2pdf & pdf2md
+# md2pdf — macOS Finder Quick Actions & Local-First Document/Media Toolkit
 
-Convert between Markdown and PDF. Includes `md2pdf` for themed PDF generation and `pdf2md` for PDF-to-Markdown extraction (with OCR fallback and optional AI cleanup).
+A suite of **macOS Finder Quick Actions**, **Services**, and **CLI tools** for converting documents, transcribing audio/video, generating audio narration, decoding QR codes, and speeding up everyday Finder workflows — built **local-first** for privacy and speed.
+
+## What Gets Installed
+
+Everything is selectable during `./install.sh` — install all of it or pick only the actions you want.
+
+| Action / Power | CLI | How It Runs |
+|---|---|---|
+| **Convert MD to PDF** — Themed PDFs (7 CSS themes + Mermaid diagram rendering) | `md2pdf` | 100% local (Node.js) |
+| **Convert PDF to MD** — Text extraction, OCR fallback, per-page AI cleanup, diagram-to-Mermaid | `pdf2md` | Local OCR; optional local LLM (Ollama / LM Studio / llama.cpp) or cloud LLM |
+| **Transcribe Audio to MD** — Audio & video transcription with automatic speaker diarization | `audio2md` | Local Whisper + local `pyannote` on Apple Silicon MPS; prompts before any optional ElevenLabs cloud upload |
+| **Create Audio Narration** — Turn `.md` files into spoken MP3 (exact or AI-summarized) | `md2audio` | Local macOS voice (or optional ElevenLabs TTS); optional local or cloud LLM for summaries |
+| **Decode QR Code On Screen** — Global hotkey to drag-select any QR code on screen → clipboard | `qr2clip` | 100% local (`zxing-cpp`, handles center logos) |
+| **Decode QR Code in Image** — Right-click any image file to decode QR → clipboard | `qr2clip` | 100% local (`zxing-cpp`) |
+| **Copy File Contents** — Copy text as text, images as image data, binaries/PDFs as Finder references | — | 100% local |
+| **Copy Path** — Copy full POSIX path of any file or folder | — | 100% local |
+| **New Text File Here... / Next To This...** — Create and open a new `.txt` file right in Finder | — | 100% local |
+| **Open Folder with VS Code / Cursor / Devin / Fork** — Launch your editor or git client directly on a folder | — | 100% local |
+
+## Local Models & Privacy First
+
+This toolkit is designed to keep your files on your Mac by default:
+
+- **Audio & Video Transcription (`audio2md`):** Runs `faster-whisper` and `pyannote/speaker-diarization-3.1` locally (accelerated on Apple Silicon **MPS** when available). If you also configure an optional ElevenLabs API key, `audio2md` **always pops up a confirmation dialog** (defaulting to **Keep Local**) before uploading any audio — declining keeps multi-speaker diarization 100% local.
+- **Local LLMs for PDF Cleanup, Vision & Summaries (`pdf2md`, `md2audio`):** Point to any OpenAI-compatible local server (Ollama, LM Studio, `llama-server` / `model_serve`, vLLM) via `~/.config/md2pdf/.env`:
+  ```bash
+  MD2PDF_LLM_BASE_URL=http://127.0.0.1:5846/v1
+  MD2PDF_LLM_MODEL=your-text-model
+  # Optional: separate vision model for PDF images/diagrams (defaults to MD2PDF_LLM_MODEL)
+  MD2PDF_LLM_VISION_MODEL=your-vision-model
+  # Optional: strict local-only mode — never fall back to cloud LLMs if the local server is down
+  MD2PDF_LLM_LOCAL_ONLY=1
+  ```
+  When configured, the local endpoint takes top priority over cloud providers (`Anthropic` → `OpenAI` → `OpenRouter`).
+- **macOS Keychain for API Keys:** `./install.sh` stores optional API keys/tokens (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `OPENROUTER_API_KEY`, `HUGGINGFACE_TOKEN`, `ELEVENLABS_API_KEY`) in your macOS login **Keychain** (`md2pdf:<KEY>`, also reading existing `apikey:<KEY>` entries) rather than plaintext files. Non-secret preferences (voice ID, local LLM URL/model) live in `~/.config/md2pdf/.env`.
 
 ## Installation
 
 ### Requirements
 
-- **Node.js** (v14 or later) - [nodejs.org](https://nodejs.org/) (for md2pdf)
-- **Python 3** with `pymupdf4llm` (for pdf2md)
-- **pdfinfo** (optional, for page count) - usually bundled with poppler
+- **macOS** (Finder Services / Shortcuts Quick Actions)
+- **Node.js** (v14+) — for `md2pdf` and Mermaid rendering
+- **Python 3.12–3.14** — managed automatically in an isolated `~/.md2pdf-venv` (`install.sh` prefers a standalone `uv`-managed Python so Homebrew Python upgrades cannot break the venv, falling back to `PATH`/Homebrew)
+- **tesseract** — OCR engine for image-based PDFs (installed via Homebrew by `install.sh` if missing)
+- **ffmpeg** — required for video transcription and long audio narration (`brew install ffmpeg`)
 
-**Optional (for image-based PDFs):**
-- **tesseract** - OCR engine: `brew install tesseract`
-- **pytesseract** and **Pillow** - Python bindings: `pip3 install pytesseract Pillow`
-- **anthropic** - AI cleanup of OCR output: `pip3 install anthropic`
-
-**Optional (for Decode QR Code On Screen):**
-- **zxing-cpp** - installed automatically into `~/.md2pdf-venv` when that action is selected; no Homebrew package needed
+All Python packages (`pymupdf4llm`, `pytesseract`, `Pillow`, `faster-whisper`, `zxing-cpp`, plus optional `anthropic`, `openai`, `pyannote.audio`, `elevenlabs`) and Node tools (`md-to-pdf`, `@mermaid-js/mermaid-cli`) are installed automatically into isolated `~/.md2pdf-venv` and `~/.md2pdf-node` directories.
 
 ### Install
 
@@ -27,11 +57,12 @@ cd md2pdf
 ```
 
 This installs:
-- `md2pdf` and `pdf2md` scripts to `~/bin/`
-- Theme CSS files to `~/.md2pdf-themes/`
-- Finder Quick Actions to `~/Library/Services/` (right-click context menu)
+- CLI scripts (`md2pdf`, `pdf2md`, `audio2md`, `md2audio`, `qr2clip`) to `~/bin/`
+- Isolated Python venv (`~/.md2pdf-venv`) and Node tools (`~/.md2pdf-node`)
+- Theme CSS files to `~/.md2pdf-themes/` and helpers to `~/.config/md2pdf/`
+- Selected Finder Quick Actions as Finder Services (`~/Library/Services/`) and/or macOS Shortcuts
 
-If `~/bin` is not in your PATH, the installer will show you how to add it.
+If `~/bin` is not in your PATH, add `export PATH="$HOME/bin:$PATH"` to your shell profile.
 
 ### Uninstall
 
@@ -143,59 +174,44 @@ OUTPUT:
 
 ### How It Works
 
-1. **Text extraction** — Uses `pymupdf4llm` to extract text and formatting directly from the PDF.
-2. **OCR fallback** — If no text is found (image-based/scanned PDFs), falls back to `tesseract` OCR.
-3. **AI cleanup** (optional) — If `ANTHROPIC_API_KEY` is set, sends output to Claude to clean up duplicates, fix artifacts, and restore markdown formatting.
-4. **Image extraction** (optional) — If `ANTHROPIC_API_KEY` is set, extracts embedded images and uses Claude vision to classify each one:
-   - **Technical diagrams** (flowcharts, sequence diagrams, etc.) — saved as `<name>_p<page>_img<n>.png` alongside the `.md` file, and also converted to a `\`\`\`mermaid` block in the output
-   - **Other images** (photos, screenshots, etc.) — saved as `<name>_p<page>_img<n>.png` and referenced with `![](...)` in the output
+1. **Text extraction** — Uses `pymupdf4llm` (`page_chunks=True`) to extract per-page text and formatting, with built-in Tesseract OCR for embedded text images.
+2. **OCR fallback** — If no text is found (scanned PDFs), renders pages at 300 DPI and runs local `tesseract` OCR.
+3. **AI cleanup** (optional) — If a local LLM (`MD2PDF_LLM_BASE_URL` + `MD2PDF_LLM_MODEL`) or cloud API key (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, or `OPENROUTER_API_KEY`) is configured, cleans up one page chunk at a time with an anti-drop guard so sections are never silently omitted.
+4. **Image & diagram extraction** (optional) — Uses your configured local or cloud vision model to classify embedded images and vector drawings:
+   - **Technical diagrams** — saved as `<name>_p<page>_img<n>.png` alongside the `.md` file and converted to a `\`\`\`mermaid` block
+   - **Data tables / non-duplicate figures** — converted to Markdown tables (text screenshots already extracted in step 1–3 are automatically skipped and deduplicated)
 
 ### Examples
 
 ```bash
 pdf2md document.pdf              # -> document.md
-pdf2md scanned-doc.pdf           # OCR + optional AI cleanup
+pdf2md scanned-doc.pdf           # OCR + optional local/cloud AI cleanup
 ```
 
-### AI Cleanup for OCR
+### Configuring AI Cleanup & Vision
 
-OCR output from scanned PDFs is often messy (duplicated content, garbled text, lost formatting). Setting `ANTHROPIC_API_KEY` enables automatic cleanup via Claude Haiku.
+You can use a **local OpenAI-compatible LLM** (see [Local Models & Privacy First](#local-models--privacy-first)) or a **cloud API key** (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, or `OPENROUTER_API_KEY`).
 
-**Option 1: Environment variable** (works from terminal)
+`./install.sh` stores cloud keys securely in macOS Keychain (`md2pdf:<KEY>`), so they work in both Terminal and Finder Quick Actions. You can also export keys in your terminal or place them in `~/.config/md2pdf/.env`. Without any LLM configured, `pdf2md` still works locally using `pymupdf4llm` + `tesseract`.
 
-```bash
-export ANTHROPIC_API_KEY="sk-ant-..."
-pdf2md scanned-doc.pdf
-```
+## Transcribe Audio to MD
 
-**Option 2: Config file** (works everywhere, including Finder Quick Actions)
+Right-click any audio or video file in Finder → Quick Actions → **Transcribe Audio to MD**
 
-```bash
-mkdir -p ~/.config/pdf2md
-echo 'export ANTHROPIC_API_KEY="sk-ant-..."' > ~/.config/pdf2md/env
-```
+Transcribes the audio and saves a `.md` file with the same name next to the original. Select multiple files to batch-transcribe. **No API keys or accounts required** — works out of the box using local `faster-whisper`.
 
-Both methods work. The config file is recommended because it also works when pdf2md is invoked from Finder Quick Actions, which don't have access to your shell environment variables.
-
-Without the API key, pdf2md still works — you just get the raw OCR output with a tip about enabling cleanup.
-
-## Convert Audio File to Markdown Transcript
-
-Right-click any audio file in Finder → Quick Actions → **Convert Audio File to Markdown Transcript**
-
-Transcribes the audio and saves a `.md` file with the same name next to the original. Select multiple files to batch-transcribe. **No API keys or accounts required** — works out of the box using a local Whisper model.
-
-**Supported formats:** `.aac`, `.mp3`, `.m4a`, `.wav`, `.ogg`, `.flac`, `.opus`, `.wma`, `.caf`
+**Supported audio:** `.aac`, `.mp3`, `.m4a`, `.wav`, `.ogg`, `.flac`, `.opus`, `.wma`, `.caf`
+**Supported video:** `.mp4`, `.mov`, `.mkv`, `.avi`, `.webm`, `.m4v`, `.wmv`, `.flv`, `.ts`, `.mts` (audio track extracted locally via `ffmpeg`)
 
 ### How it works
 
-Whisper always runs locally first. If you've set up optional keys, speaker detection runs locally via pyannote — and ElevenLabs is only called if multiple speakers are found. Single-speaker recordings always produce clean raw prose.
+Whisper always runs locally first. If `HUGGINGFACE_TOKEN` is configured, speaker detection runs locally via `pyannote/speaker-diarization-3.1` (accelerated on Apple Silicon **MPS** when available). If multiple speakers are detected and `ELEVENLABS_API_KEY` is configured, a confirmation dialog asks whether to **Keep Local** (default) or **Upload to ElevenLabs** — sensitive recordings never leave your Mac without explicit approval.
 
 | Setup | What you get |
 |---|---|
-| Nothing (default) | Raw transcript via local Whisper — no signup, no cost |
-| `HUGGINGFACE_TOKEN` | Automatic speaker identification, still fully local |
-| `HUGGINGFACE_TOKEN` + `ELEVENLABS_API_KEY` | ElevenLabs used only when multiple speakers are detected |
+| Nothing (default) | Raw transcript via local Whisper — 100% local, no signup |
+| `HUGGINGFACE_TOKEN` | Automatic speaker identification via local `pyannote` (MPS-accelerated) — still 100% local |
+| `HUGGINGFACE_TOKEN` + `ELEVENLABS_API_KEY` | Prompts before uploading multi-speaker recordings to ElevenLabs; declining stays 100% local |
 
 ### Optional: speaker identification
 
@@ -298,16 +314,15 @@ The installer adds right-click context menu actions for macOS Finder:
 
 - **Convert MD to PDF** — Right-click any `.md` file to convert it to PDF
 - **Convert PDF to MD** — Right-click any `.pdf` file to convert it to Markdown
+- **Transcribe Audio to MD** — Right-click any audio or video file to transcribe it locally (with optional diarization)
+- **Create Audio Narration** — Right-click any `.md` file to generate an MP3 narration (local macOS voice or ElevenLabs)
+- **Decode QR Code in Image** — Right-click any image file to copy its QR payload to the clipboard
+- **Decode QR Code On Screen** — Global hotkey-driven Service available in any app (see [Decode QR Code On Screen](#decode-qr-code-on-screen))
 - **Copy File Contents** — Copy a file's contents to the clipboard (text files as text, images as images, PDFs/binaries as file references)
 - **Copy Path** — Copy the full path of any file or folder
 - **New Text File Here...** — Right-click a folder to create a new text file inside it
 - **New Text File Next To This...** — Right-click any file or folder to create a new text file next to it
-- **Open Folder with VS Code** — Open a folder in Visual Studio Code
-- **Open Folder with Cursor** — Open a folder in Cursor
-- **Open Folder with Devin** — Open a folder in Devin (formerly Windsurf)
-- **Open Folder with Fork** — Open a folder in Fork (git client)
-- **Create Audio Narration** — Right-click any `.md` file to generate an MP3 narration. Uses ElevenLabs TTS if an API key is configured, or macOS system voice as a local fallback.
-- **Decode QR Code On Screen** — Not a right-click action: a hotkey-driven Service available in any app. See [Decode QR Code On Screen](#decode-qr-code-on-screen).
+- **Open Folder with VS Code / Cursor / Devin / Fork** — Open a folder directly in your editor or git client
 
 On older macOS, these appear under **Services** in the Finder right-click menu. On modern macOS (Sequoia+), the installer offers to install them as **Shortcuts**, which appear under **Quick Actions** in the right-click menu. You can selectively choose which actions to install.
 
