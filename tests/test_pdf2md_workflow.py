@@ -23,6 +23,14 @@ class ConvertPdfToMdWorkflowTests(unittest.TestCase):
         self.assertNotIn("pymupdf.open('$f')", cmd)
         self.assertIn("pymupdf.open(sys.argv[1])", cmd)
         self.assertIn("/tmp/pdf2md-error.log", cmd)
+        self.assertIn('if pdf2md "$f"', cmd)
+
+    def test_pdf2md_avoids_external_mv_and_ls_on_output_file(self):
+        """External /bin/mv and /bin/ls fail with EPERM in TCC-protected Downloads under Shortcuts."""
+        script = (REPO_ROOT / "pdf2md").read_text(encoding="utf-8")
+        self.assertNotIn('mv "$CLEANUP_TMP" "$OUTPUT_FILE"', script)
+        self.assertNotIn('ls -lh "$OUTPUT_FILE"', script)
+        self.assertIn("atomic_write_text(output_file, cleaned)", script)
 
     def test_page_count_handles_apostrophe_in_filename(self):
         with tempfile.TemporaryDirectory() as tmp:

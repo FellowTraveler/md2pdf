@@ -227,27 +227,26 @@ fi
 
 if [[ -z "$PIC_RECOVERED" ]] && { [[ -n "$ANTHROPIC_API_KEY" ]] || [[ -n "$OPENAI_API_KEY" ]] || [[ -n "$OPENROUTER_API_KEY" ]]; }; then
     echo -e "${BLUE}Cleaning up output with LLM...${NC}"
-    CLEANUP_TMP="${OUTPUT_FILE}.cleanup.tmp"
-    "$HOME/.md2pdf-venv/bin/python3" - "$OUTPUT_FILE" "$CLEANUP_TMP" "$OCR_USED" << 'CLEANUP_PYEOF' || true
+    if "$HOME/.md2pdf-venv/bin/python3" - "$OUTPUT_FILE" "$OCR_USED" << 'CLEANUP_PYEOF'
 import sys, os
 sys.path.insert(0, os.path.expanduser("~/.config/md2pdf"))
 try:
     from llm_helper import text_complete, get_provider
+    from pdf2md_helpers import atomic_write_text
 except ImportError:
-    sys.exit(0)
+    sys.exit(1)
 
 if not get_provider():
-    sys.exit(0)
+    sys.exit(1)
 
 output_file = sys.argv[1]
-cleanup_tmp = sys.argv[2]
-ocr_used = sys.argv[3] if len(sys.argv) > 3 else ""
+ocr_used = sys.argv[2] if len(sys.argv) > 2 else ""
 
 with open(output_file, "r", encoding="utf-8") as f:
     raw_md = f.read()
 
 if not raw_md.strip():
-    sys.exit(0)
+    sys.exit(1)
 
 if ocr_used:
     prompt = f"""You are a verbatim text reformatter. Reformat this raw OCR text into clean markdown.
@@ -262,8 +261,9 @@ CRITICAL RULES:
 7. Add language hints to code blocks where detectable (```bash, ```json, etc.)
 8. Remove UI chrome (Show more/less buttons, spinners, navigation elements)
 9. Preserve HTML comments of the form <!-- page-N --> exactly as-is — do not remove or alter them
-10. Preserve markers of the form `**==> picture [W x H] intentionally omitted <==**` exactly as-is — do not remove or reformat them
-11. Output ONLY the cleaned markdown, no preamble or explanation
+10. Remove `<!-- Start of picture text -->`, `<!-- End of picture text -->`, and `<br>` tags, turning that text into normal markdown
+11. Preserve markers of the form `**==> picture [W x H] intentionally omitted <==**` exactly as-is — do not remove or reformat them
+12. Output ONLY the cleaned markdown, no preamble or explanation
 
 You MUST NOT shorten, paraphrase, or summarize the text. The output should be approximately the same length as the input. If anything, ERR ON THE SIDE OF INCLUDING TOO MUCH rather than too little.
 
@@ -282,8 +282,9 @@ CRITICAL RULES:
 7. Restore horizontal rules (---) where section dividers were lost or mangled
 8. Add language hints to code blocks where detectable (```bash, ```json, etc.)
 9. Restore proper markdown structure
-10. Preserve HTML comments of the form <!-- page-N --> exactly as-is — do not remove or alter them
-11. Output ONLY the cleaned markdown, no preamble or explanation
+10. Remove `<!-- Start of picture text -->`, `<!-- End of picture text -->`, and `<br>` tags, turning OCR'd picture text into normal markdown
+11. Preserve HTML comments of the form <!-- page-N --> exactly as-is — do not remove or alter them
+12. Output ONLY the cleaned markdown, no preamble or explanation
 
 You MUST NOT shorten, paraphrase, or summarize the text. The output should be approximately the same length as the input. If anything, ERR ON THE SIDE OF INCLUDING TOO MUCH rather than too little.
 
@@ -291,15 +292,14 @@ You MUST NOT shorten, paraphrase, or summarize the text. The output should be ap
 {raw_md}"""
 
 cleaned = text_complete(prompt, max_tokens=16384)
-if cleaned:
-    with open(cleanup_tmp, "w", encoding="utf-8") as f:
-        f.write(cleaned)
+if not cleaned or not cleaned.strip():
+    sys.exit(1)
+# Replace atomically inside Python so we don't invoke /bin/mv on TCC-protected folders
+atomic_write_text(output_file, cleaned)
 CLEANUP_PYEOF
-    if [[ -f "$CLEANUP_TMP" ]] && [[ -s "$CLEANUP_TMP" ]]; then
-        mv "$CLEANUP_TMP" "$OUTPUT_FILE"
+    then
         echo -e "  ${GREEN}LLM cleanup complete${NC}"
     else
-        rm -f "$CLEANUP_TMP"
         echo -e "  ${YELLOW}LLM cleanup failed, keeping raw output${NC}"
     fi
 else
@@ -316,6 +316,7 @@ sys.path.insert(0, os.path.expanduser("~/.config/md2pdf"))
 try:
     import pymupdf
     from llm_helper import vision_complete, get_provider
+    from pdf2md_helpers import atomic_write_text, insert_page_images, is_duplicate_text
 except ImportError as e:
     print(f"Skipping image extraction: {e}", file=sys.stderr)
     sys.exit(0)
@@ -329,6 +330,9 @@ output_file = sys.argv[2]
 base_name = os.path.splitext(os.path.basename(output_file))[0]
 output_dir = os.path.dirname(os.path.abspath(output_file))
 
+with open(output_file, "r", encoding="utf-8") as f:
+    existing_doc = f.read()
+
 doc = pymupdf.open(input_file)
 page_images = {}
 
@@ -336,12 +340,14 @@ DRAWING_THRESHOLD = 25
 MIN_IMAGE_AREA = 1000
 
 def classify_and_convert(image_bytes, media_type, img_filename, img_path):
-    # Step 1: is it meaningful content worth including at all?
+    # Step 1: is it meaningful visual content worth including at all?
     worth_it = vision_complete(image_bytes, media_type,
-        "Is this a meaningful image worth including in a document — "
-        "such as a diagram, chart, photo, figure, or screenshot of actual UI content? "
-        "Answer only 'yes' or 'no'. Answer 'no' for: screenshots of plain text, "
-        "decorative borders, page backgrounds, or blank/near-blank images.",
+        "Is this a meaningful visual image worth including in a document — "
+        "such as a diagram, chart, graph, photo, illustration, or data table? "
+        "Answer only 'yes' or 'no'. Answer 'no' for: screenshots of text, "
+        "chat logs, terminal output, documents, or UI panels whose content is "
+        "primarily readable prose/lists, as well as decorative borders, page "
+        "backgrounds, or blank/near-blank images.",
         max_tokens=10)
     if not worth_it or not worth_it.strip().lower().startswith('y'):
         print(f"  Skipping (not meaningful): {img_filename}", file=sys.stderr)
@@ -375,8 +381,12 @@ def classify_and_convert(image_bytes, media_type, img_filename, img_path):
         "Output ONLY the markdown content, no preamble or explanation.",
         max_tokens=4096)
     if md_text and md_text.strip():
+        candidate = md_text.strip()
+        if is_duplicate_text(candidate, existing_doc):
+            print(f"  Skipping (duplicate text already extracted): {img_filename}", file=sys.stderr)
+            return None
         print(f"  Converted to markdown: {img_filename}", file=sys.stderr)
-        return md_text.strip()
+        return candidate
 
     # Fallback: save as image if conversion produced nothing
     with open(img_path, "wb") as f:
@@ -435,53 +445,43 @@ for page_num, page in enumerate(doc):
 
 doc.close()
 
-if not page_images:
-    sys.exit(0)
-
-# Insert images inline after their page's text, then strip page markers
-import re
-
-with open(output_file, "r", encoding="utf-8") as f:
-    content = f.read()
-
-remaining = dict(page_images)
-segments = re.split(r'(<!-- page-\d+ -->)', content)
-result_parts = []
-current_page = None
-for seg in segments:
-    m = re.match(r'<!-- page-(\d+) -->', seg)
-    if m:
-        current_page = int(m.group(1))
-        # Drop the marker from output
-    else:
-        result_parts.append(seg)
-        if current_page is not None and current_page in remaining:
-            for img_md in remaining.pop(current_page):
-                result_parts.append(f"\n\n{img_md}\n\n")
-
-# Any images whose page marker wasn't found: append at end
-for pnum in sorted(remaining.keys()):
-    for img_md in remaining[pnum]:
-        result_parts.append(f"\n\n{img_md}\n\n")
-
-with open(output_file, "w", encoding="utf-8") as f:
-    f.write("".join(result_parts))
+final_content = insert_page_images(existing_doc, page_images)
+atomic_write_text(output_file, final_content)
 IMAGE_PYEOF
 else
     echo -e "  ${YELLOW}Tip: Set ANTHROPIC_API_KEY for diagram detection in images${NC}"
 fi
 
-if [[ -f "$OUTPUT_FILE" ]] && [[ -s "$OUTPUT_FILE" ]]; then
+# Finalize inside Python: strip any remaining <!-- page-N --> markers and report stats
+# (avoids external /bin/ls or /usr/bin/wc calls on TCC-protected folders like Downloads).
+STATS=$("$HOME/.md2pdf-venv/bin/python3" - "$OUTPUT_FILE" << 'STAT_PYEOF'
+import os, sys
+sys.path.insert(0, os.path.expanduser("~/.config/md2pdf"))
+from pathlib import Path
+from pdf2md_helpers import atomic_write_text, strip_page_markers
+
+p = Path(sys.argv[1])
+if not p.is_file() or p.stat().st_size == 0:
+    sys.exit(1)
+text = p.read_text(encoding="utf-8")
+cleaned = strip_page_markers(text)
+if cleaned != text:
+    atomic_write_text(p, cleaned)
+size = p.stat().st_size
+lines = cleaned.count("\n") + (0 if not cleaned or cleaned.endswith("\n") else 1)
+human = f"{size / 1024:.1f}K" if size >= 1024 else f"{size}B"
+print(f"Size: {human}, Lines: {lines}")
+STAT_PYEOF
+) || STATS=""
+
+if [[ -n "$STATS" ]]; then
     echo -e "${GREEN}✓ Markdown created successfully: $OUTPUT_FILE${NC}"
 
     if [[ -n "$OCR_USED" ]]; then
         echo -e "  ${YELLOW}(used OCR — image-based PDF detected)${NC}"
     fi
 
-    # Show file info
-    SIZE=$(ls -lh "$OUTPUT_FILE" | awk '{print $5}')
-    LINES=$(wc -l < "$OUTPUT_FILE" | tr -d ' ')
-    echo -e "  Size: $SIZE, Lines: $LINES"
+    echo -e "  $STATS"
 else
     echo -e "${RED}✗ Failed to create Markdown${NC}"
     exit 1

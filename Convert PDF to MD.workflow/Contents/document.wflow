@@ -67,8 +67,7 @@ for f in "$@"; do
         output="${f%.pdf}.md"
         pages=$("$HOME/.md2pdf-venv/bin/python3" -c 'import sys, pymupdf; print(len(pymupdf.open(sys.argv[1])))' "$f" 2&gt;/dev/null || echo "?")
         osascript -e "display notification \"Converting ${pages}-page PDF. This may take a few minutes...\" with title \"PDF to MD\" sound name \"Submarine\""
-        pdf2md "$f" &gt;/tmp/pdf2md-error.log 2&gt;&amp;1
-        if [ -s "$output" ]; then
+        if pdf2md "$f" &gt;/tmp/pdf2md-error.log 2&gt;&amp;1 &amp;&amp; [ -s "$output" ]; then
             rm -f /tmp/pdf2md-error.log
             osascript -e 'on run argv' -e 'display notification ("Markdown saved: " &amp; item 1 of argv) with title "PDF to MD" sound name "Glass"' -e 'end run' "$(basename "$output")"
             open -R "$output"

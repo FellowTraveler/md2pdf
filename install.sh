@@ -258,6 +258,7 @@ if [[ -n "$VENV_PYTHON" ]]; then
     cp "$SCRIPT_DIR/keychain.sh" "$HOME/.config/md2pdf/keychain.sh"
     cp "$SCRIPT_DIR/secrets_helper.py" "$HOME/.config/md2pdf/secrets_helper.py"
     cp "$SCRIPT_DIR/llm_helper.py" "$HOME/.config/md2pdf/llm_helper.py"
+    cp "$SCRIPT_DIR/pdf2md_helpers.py" "$HOME/.config/md2pdf/pdf2md_helpers.py"
 
 else
     echo -e "${YELLOW}Warning: no supported Python ($PYTHON_VERSIONS) found. pdf2md and audio tools require one (brew install python@${PYTHON_VERSIONS%% *}).${NC}"
