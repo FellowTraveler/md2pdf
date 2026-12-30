@@ -136,6 +136,9 @@ class SecretStoreTests(unittest.TestCase):
 
 
 class LlmProviderFallbackTests(unittest.TestCase):
+    def _isolated_env(self, env):
+        return mock.patch.dict(os.environ, env, clear=True)
+
     def test_text_complete_falls_back_to_next_provider_on_error(self):
         calls = []
 
@@ -145,11 +148,58 @@ class LlmProviderFallbackTests(unittest.TestCase):
                 raise RuntimeError("credit balance is too low")
             return "summary ok"
 
-        with mock.patch.dict(os.environ, {"ANTHROPIC_API_KEY": "a", "OPENROUTER_API_KEY": "o"}, clear=True):
-            with mock.patch.object(llm_helper, "_text_complete_provider", side_effect=fake_provider):
-                result = llm_helper.text_complete("summarize this")
+        with self._isolated_env({"ANTHROPIC_API_KEY": "a", "OPENROUTER_API_KEY": "o"}), \
+             mock.patch.object(secrets_helper.SecretStore, "load_dotenv"), \
+             mock.patch.object(llm_helper, "_text_complete_provider", side_effect=fake_provider):
+            result = llm_helper.text_complete("summarize this")
         self.assertEqual(result, "summary ok")
         self.assertEqual(calls, ["anthropic", "openrouter"])
+
+    def test_local_provider_has_top_priority_and_falls_back_to_cloud(self):
+        calls = []
+
+        def fake_provider(provider, prompt, max_tokens):
+            calls.append(provider)
+            if provider == "local":
+                raise ConnectionError("server down")
+            return "cloud fallback ok"
+
+        env = {
+            "MD2PDF_LLM_BASE_URL": "http://127.0.0.1:5846/v1",
+            "MD2PDF_LLM_MODEL": "ms/default",
+            "ANTHROPIC_API_KEY": "a",
+        }
+        with self._isolated_env(env), \
+             mock.patch.object(llm_helper, "_text_complete_provider", side_effect=fake_provider):
+            self.assertEqual(llm_helper.get_providers(), ["local", "anthropic"])
+            result = llm_helper.text_complete("hello")
+        self.assertEqual(result, "cloud fallback ok")
+        self.assertEqual(calls, ["local", "anthropic"])
+
+    def test_local_only_disables_cloud_providers(self):
+        env = {
+            "MD2PDF_LLM_BASE_URL": "http://127.0.0.1:5846/v1",
+            "MD2PDF_LLM_MODEL": "ms/default",
+            "MD2PDF_LLM_LOCAL_ONLY": "1",
+            "ANTHROPIC_API_KEY": "a",
+            "OPENAI_API_KEY": "b",
+        }
+        with self._isolated_env(env):
+            self.assertEqual(llm_helper.get_providers(), ["local"])
+
+    def test_local_vision_model_defaults_to_text_model_or_uses_override(self):
+        env = {
+            "MD2PDF_LLM_BASE_URL": "http://127.0.0.1:5846/v1",
+            "MD2PDF_LLM_MODEL": "ms/default",
+        }
+        with self._isolated_env(env):
+            _, model = llm_helper._openai_client_and_model("local", vision=True)
+            self.assertEqual(model, "ms/default")
+
+        env["MD2PDF_LLM_VISION_MODEL"] = "ms/vision-custom"
+        with self._isolated_env(env):
+            _, model = llm_helper._openai_client_and_model("local", vision=True)
+            self.assertEqual(model, "ms/vision-custom")
 
 
 if __name__ == "__main__":

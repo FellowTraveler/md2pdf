@@ -75,6 +75,12 @@ class VenvPackagesTest(unittest.TestCase):
         self.assertIn("openai", packages)
         self.assertNotIn("anthropic", packages)
 
+    def test_local_llm_base_url_installs_openai_sdk(self):
+        self.env_file.write_text("MD2PDF_LLM_BASE_URL=http://127.0.0.1:5846/v1\n")
+        packages = self._packages(llm=True)
+        self.assertIn("openai", packages)
+        self.assertNotIn("anthropic", packages)
+
     def test_keychain_keys_trigger_optional_packages(self):
         stub = self._make_security_stub(["md2pdf:ANTHROPIC_API_KEY", "apikey:OPENROUTER_API_KEY", "md2pdf:ELEVENLABS_API_KEY"])
         packages = self._packages(security_bin=stub, llm=True, elevenlabs=True)

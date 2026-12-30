@@ -1,26 +1,39 @@
 """Unified LLM interface for md2pdf/pdf2md.
-Provider priority: ANTHROPIC_API_KEY > OPENAI_API_KEY > OPENROUTER_API_KEY
+Provider priority: local (MD2PDF_LLM_BASE_URL + MD2PDF_LLM_MODEL) >
+                   ANTHROPIC_API_KEY > OPENAI_API_KEY > OPENROUTER_API_KEY
 """
 import base64
 import os
 import sys
 
 LLM_KEYS = ("ANTHROPIC_API_KEY", "OPENAI_API_KEY", "OPENROUTER_API_KEY")
+TRUTHY = {"1", "true", "yes", "on"}
+
+
+def _is_truthy(val):
+    return (val or "").strip().lower() in TRUTHY
 
 
 def _ensure_keys_loaded():
-    if any(os.environ.get(k) for k in LLM_KEYS):
-        return
     try:
-        from secrets_helper import load_secrets
-        load_secrets(LLM_KEYS)
+        from secrets_helper import SecretStore, load_secrets
     except ImportError:
-        pass
+        return
+    if not os.environ.get("MD2PDF_LLM_BASE_URL"):
+        SecretStore().load_dotenv()
+    if _is_truthy(os.environ.get("MD2PDF_LLM_LOCAL_ONLY")):
+        return
+    if not any(os.environ.get(k) for k in LLM_KEYS):
+        load_secrets(LLM_KEYS)
 
 
 def get_providers():
     _ensure_keys_loaded()
     providers = []
+    if os.environ.get("MD2PDF_LLM_BASE_URL") and os.environ.get("MD2PDF_LLM_MODEL"):
+        providers.append("local")
+    if _is_truthy(os.environ.get("MD2PDF_LLM_LOCAL_ONLY")):
+        return providers
     if os.environ.get("ANTHROPIC_API_KEY"):
         providers.append("anthropic")
     if os.environ.get("OPENAI_API_KEY"):
@@ -35,6 +48,27 @@ def get_provider():
     return providers[0] if providers else None
 
 
+def _openai_client_and_model(provider, vision=False):
+    import openai
+    if provider == "local":
+        client = openai.OpenAI(
+            base_url=os.environ["MD2PDF_LLM_BASE_URL"],
+            api_key=os.environ.get("MD2PDF_LLM_API_KEY", "local"),
+        )
+        model = (
+            os.environ.get("MD2PDF_LLM_VISION_MODEL") or os.environ["MD2PDF_LLM_MODEL"]
+            if vision else os.environ["MD2PDF_LLM_MODEL"]
+        )
+        return client, model
+    if provider == "openai":
+        return openai.OpenAI(), ("gpt-4o" if vision else "gpt-4o-mini")
+    client = openai.OpenAI(
+        base_url="https://openrouter.ai/api/v1",
+        api_key=os.environ["OPENROUTER_API_KEY"],
+    )
+    return client, ("openai/gpt-4o" if vision else "openai/gpt-4o-mini")
+
+
 def _text_complete_provider(provider, prompt, max_tokens):
     if provider == "anthropic":
         import anthropic
@@ -42,13 +76,7 @@ def _text_complete_provider(provider, prompt, max_tokens):
             model="claude-haiku-4-5-20251001", max_tokens=max_tokens,
             messages=[{"role": "user", "content": prompt}])
         return r.content[0].text
-    import openai
-    if provider == "openai":
-        client, model = openai.OpenAI(), "gpt-4o-mini"
-    else:
-        client = openai.OpenAI(base_url="https://openrouter.ai/api/v1",
-                               api_key=os.environ["OPENROUTER_API_KEY"])
-        model = "openai/gpt-4o-mini"
+    client, model = _openai_client_and_model(provider, vision=False)
     r = client.chat.completions.create(model=model, max_tokens=max_tokens,
         messages=[{"role": "user", "content": prompt}])
     return r.choices[0].message.content
@@ -73,14 +101,8 @@ def _vision_complete_provider(provider, img_b64, media_type, prompt, max_tokens)
                  "media_type": media_type, "data": img_b64}},
                 {"type": "text", "text": prompt}]}])
         return r.content[0].text
-    import openai
+    client, model = _openai_client_and_model(provider, vision=True)
     data_url = f"data:{media_type};base64,{img_b64}"
-    if provider == "openai":
-        client, model = openai.OpenAI(), "gpt-4o"
-    else:
-        client = openai.OpenAI(base_url="https://openrouter.ai/api/v1",
-                               api_key=os.environ["OPENROUTER_API_KEY"])
-        model = "openai/gpt-4o"
     r = client.chat.completions.create(model=model, max_tokens=max_tokens,
         messages=[{"role": "user", "content": [
             {"type": "image_url", "image_url": {"url": data_url}},

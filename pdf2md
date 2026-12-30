@@ -194,7 +194,15 @@ if [[ -f "/tmp/pdf2md-ocr-used" ]]; then
     rm -f "/tmp/pdf2md-ocr-used"
 fi
 
-# Load API keys if not already set in environment (Keychain first, then .env / legacy files)
+# Load LLM config and API keys (local .env settings + Keychain + legacy env files)
+if [[ -s "$HOME/.config/md2pdf/.env" ]]; then
+    while IFS='=' read -r _k _v; do
+        [[ -z "$_k" || "$_k" == \#* ]] && continue
+        _v="${_v#\"}"; _v="${_v%\"}"; _v="${_v#\'}"; _v="${_v%\'}"
+        [[ -z "${!_k}" && -n "$_v" ]] && export "$_k=$_v"
+    done < "$HOME/.config/md2pdf/.env"
+    unset _k _v
+fi
 if [[ -f "$HOME/.config/md2pdf/keychain.sh" ]]; then
     source "$HOME/.config/md2pdf/keychain.sh"
     for _key_name in ANTHROPIC_API_KEY OPENAI_API_KEY OPENROUTER_API_KEY; do
@@ -205,7 +213,7 @@ if [[ -f "$HOME/.config/md2pdf/keychain.sh" ]]; then
     done
     unset _key_name _key_val
 fi
-for _env_file in "$HOME/.config/md2pdf/.env" "$HOME/.config/md2pdf/env" "$HOME/.config/pdf2md/env"; do
+for _env_file in "$HOME/.config/md2pdf/env" "$HOME/.config/pdf2md/env"; do
     if [[ -z "$ANTHROPIC_API_KEY" ]] && [[ -z "$OPENAI_API_KEY" ]] && [[ -z "$OPENROUTER_API_KEY" ]] && [[ -s "$_env_file" ]]; then
         set -a
         source "$_env_file"
@@ -214,6 +222,11 @@ for _env_file in "$HOME/.config/md2pdf/.env" "$HOME/.config/md2pdf/env" "$HOME/.
 done
 if [[ -z "$ANTHROPIC_API_KEY" ]] && [[ -z "$OPENAI_API_KEY" ]] && [[ -z "$OPENROUTER_API_KEY" ]] && [[ -f "$HOME/.zshenv" ]]; then
     eval "$(grep -E 'ANTHROPIC_API_KEY|OPENAI_API_KEY|OPENROUTER_API_KEY' "$HOME/.zshenv" 2>/dev/null)" 2>/dev/null || true
+fi
+
+HAS_LLM=""
+if [[ -n "$MD2PDF_LLM_BASE_URL" && -n "$MD2PDF_LLM_MODEL" ]] || [[ -n "$ANTHROPIC_API_KEY" ]] || [[ -n "$OPENAI_API_KEY" ]] || [[ -n "$OPENROUTER_API_KEY" ]]; then
+    HAS_LLM="yes"
 fi
 
 # LLM cleanup of extracted markdown
@@ -225,7 +238,7 @@ if [[ -f "/tmp/pdf2md-pic-recovered" ]]; then
     rm -f "/tmp/pdf2md-pic-recovered"
 fi
 
-if [[ -z "$PIC_RECOVERED" ]] && { [[ -n "$ANTHROPIC_API_KEY" ]] || [[ -n "$OPENAI_API_KEY" ]] || [[ -n "$OPENROUTER_API_KEY" ]]; }; then
+if [[ -z "$PIC_RECOVERED" ]] && [[ -n "$HAS_LLM" ]]; then
     echo -e "${BLUE}Cleaning up output with LLM...${NC}"
     if "$HOME/.md2pdf-venv/bin/python3" - "$OUTPUT_FILE" "$OCR_USED" << 'CLEANUP_PYEOF'
 import sys, os
@@ -307,7 +320,7 @@ else
 fi
 
 # Image extraction and diagram detection phase
-if [[ -n "$ANTHROPIC_API_KEY" ]] || [[ -n "$OPENAI_API_KEY" ]] || [[ -n "$OPENROUTER_API_KEY" ]]; then
+if [[ -n "$HAS_LLM" ]]; then
     echo -e "${BLUE}Extracting images from PDF...${NC}"
     "$HOME/.md2pdf-venv/bin/python3" - "$INPUT_FILE" "$OUTPUT_FILE" << 'IMAGE_PYEOF' || true
 import sys, os

@@ -20,7 +20,7 @@ venv_packages() {  # venv_packages ENV_FILE — prints the package list
     local packages="pymupdf4llm pytesseract Pillow faster-whisper av<19"
     if [[ "$_need_llm" == "true" ]]; then
         has_saved_key ANTHROPIC_API_KEY "$env_file" && packages="$packages anthropic"
-        if has_saved_key OPENAI_API_KEY "$env_file" || has_saved_key OPENROUTER_API_KEY "$env_file"; then
+        if has_saved_key OPENAI_API_KEY "$env_file" || has_saved_key OPENROUTER_API_KEY "$env_file" || has_saved_key MD2PDF_LLM_BASE_URL "$env_file"; then
             packages="$packages openai"
         fi
     fi
