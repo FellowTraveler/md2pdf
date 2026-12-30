@@ -19,6 +19,18 @@ Everything is selectable during `./install.sh` — install all of it or pick onl
 | **New Text File Here... / Next To This...** — Create and open a new `.txt` file right in Finder | — | 100% local |
 | **Open Folder with VS Code / Cursor / Devin / Fork** — Launch your editor or git client directly on a folder | — | 100% local |
 
+### Contextual Finder Quick Actions
+
+macOS automatically filters the Quick Actions menu by what you right-click — folder actions only appear on folders, `Convert PDF to MD` only appears on PDFs, and `Decode QR Code in Image` only appears on images:
+
+| Right-click a Folder | Right-click a PDF |
+|---|---|
+| ![Folder Quick Actions](docs/images/qa-folder.png) | ![PDF Quick Actions](docs/images/qa-pdf.png) |
+
+| Right-click a Markdown / Audio File | Right-click an Image |
+|---|---|
+| ![File Quick Actions](docs/images/qa-file.png) | ![Image Quick Actions](docs/images/qa-image.png) |
+
 ## Local Models & Privacy First
 
 This toolkit is designed to keep your files on your Mac by default:
